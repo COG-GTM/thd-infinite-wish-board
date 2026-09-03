@@ -1,6 +1,51 @@
 const wishRouter = require('express').Router()
 const Wish = require('../db/Wish')
 
+const pickWishFields = body => {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return {}
+
+  const fields = {}
+  const scalarFields = ['type', 'details']
+  scalarFields.forEach(key => {
+    if (Object.prototype.hasOwnProperty.call(body, key)) fields[key] = body[key]
+  })
+
+  const isPlainObject = value => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return false
+    }
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null
+  }
+
+  const pickNestedFields = (value, keys) => {
+    if (!isPlainObject(value)) return undefined
+    return keys.reduce((result, key) => {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        result[key] = value[key]
+      }
+      return result
+    }, {})
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'child')) {
+    const child = pickNestedFields(body.child, [
+      'name',
+      'hometown',
+      'illness',
+      'age'
+    ])
+    if (child !== undefined) fields.child = child
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'sponsor')) {
+    const sponsor = pickNestedFields(body.sponsor, ['name', 'logo', 'links'])
+    if (sponsor !== undefined) fields.sponsor = sponsor
+  }
+
+  return fields
+}
+
 wishRouter.MEET = 'meet'
 wishRouter.GO = 'go'
 wishRouter.HAVE = 'have'
@@ -109,7 +154,7 @@ wishRouter
     }
   })
   .post((req, res) => {
-    let wish = new Wish(req.body)
+    let wish = new Wish(pickWishFields(req.body))
     wish.save(function (err, wish) {
     if (err) return res.status(422).send(err);
     return res.status(201).send(wish)
@@ -120,14 +165,15 @@ wishRouter
   .route('/:id')
   .get((req, res) => {
     Wish.findById(req.params.id, (err, wish) => {
+      if (err) return res.status(500).send(err)
       return res.send(wish)
     })
   })
   .put((req, res) => {
     Wish.findByIdAndUpdate(
       req.params.id,
-      req.body,
-      { new: true },
+      { $set: pickWishFields(req.body) },
+      { new: true, runValidators: true },
       (err, wish) => {
         if (err) return res.status(500).send(err)
         return res.status(200).send(wish)
@@ -137,7 +183,7 @@ wishRouter
   .delete((req, res) => {
     Wish.findByIdAndRemove(req.params.id, (err, wish) => {
       if (err) return res.status(404).send(err)
-      console.log('err: ', err);
+      if (!wish) return res.status(404).send({ message: 'Wish not found' })
       const response = {
         message: 'Wish successfully deleted',
         id: wish._id
