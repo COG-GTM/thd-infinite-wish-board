@@ -173,14 +173,18 @@ describe('Wish route', () => {
   })
 
   it('should drop non-allow-listed fields when posting a wish', async () => {
-    const createdAt = '2001-01-01T00:00:00.000Z'
+    const forgedId = new mongoose.Types.ObjectId().toString()
     const response = await agent.post('/wishes').send({
       ...firstWish,
-      createdAt
+      _id: forgedId,
+      __v: 99,
+      child: { ...firstWish.child, secret: 'nope' }
     })
 
     expect(response.status).toBe(201)
-    expect(response.body.createdAt).not.toBe(createdAt)
+    expect(response.body._id).not.toBe(forgedId)
+    expect(response.body.__v).toBe(0)
+    expect(response.body.child.secret).toBeUndefined()
   })
 
   it('should be able to get a single wish by ID', async () => {

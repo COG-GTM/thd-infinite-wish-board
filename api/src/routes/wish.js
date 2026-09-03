@@ -1,11 +1,10 @@
 const wishRouter = require('express').Router()
 const Wish = require('../db/Wish')
 
-const pickWishFields = body => {
+const pickWishFields = (body, scalarFields = ['type', 'details']) => {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return {}
 
   const fields = {}
-  const scalarFields = ['type', 'details']
   scalarFields.forEach(key => {
     if (Object.prototype.hasOwnProperty.call(body, key)) fields[key] = body[key]
   })
@@ -154,7 +153,9 @@ wishRouter
     }
   })
   .post((req, res) => {
-    let wish = new Wish(pickWishFields(req.body))
+    let wish = new Wish(
+      pickWishFields(req.body, ['type', 'details', 'createdAt', 'updatedAt'])
+    )
     wish.save(function (err, wish) {
     if (err) return res.status(422).send(err);
     return res.status(201).send(wish)
