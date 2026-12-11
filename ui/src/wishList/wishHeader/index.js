@@ -8,17 +8,24 @@ const expressDomain =
 
 const signOut = async event => {
   event.preventDefault()
-  try {
-    await axios.get(`${expressDomain}/auth/logout`)
-  } finally {
+  const response = await axios
+    .get(`${expressDomain}/auth/logout`)
+    .catch(() => null)
+  if (response && response.status === 200) {
     window.location.assign('/logout')
+  } else {
+    window.alert('Sign out failed. Please try again.')
   }
 }
 
 const WishHeader = () => (
   <div id="wishHeader">
     <div className="logo-container">
-      <img src={makeAWishLogo} className="makeAWishLogo" alt="make a wish logo" />
+      <img
+        src={makeAWishLogo}
+        className="makeAWishLogo"
+        alt="make a wish logo"
+      />
     </div>
     <div className="user-details">
       <span>Mary</span> |
