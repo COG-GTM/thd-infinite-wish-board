@@ -71,6 +71,19 @@ describe('auth', () => {
 })
 
 describe('a wish', () => {
+  const agent = request.agent(app)
+
+  beforeEach(async () => {
+    await agent
+      .post('/auth/register')
+      .type('form')
+      .send({ username: 'wish-author', password: 'secret-password1' })
+    await agent
+      .post('/auth/login')
+      .type('form')
+      .send({ username: 'wish-author', password: 'secret-password1' })
+  })
+
   it('should be added and retrieved', async () => {
     const wishType = 'go'
     const wish = new Wish({
@@ -97,7 +110,7 @@ describe('a wish', () => {
   })
 
   it('should accept diacritics in child\'s name', async () => {
-    const response = await request(app)
+    const response = await agent
       .post('/wishes')
       .send({
         child: {
@@ -122,7 +135,7 @@ describe('a wish', () => {
   })
 
   it('should return 422 and error message for nameValidation \'Child\'s name required\'', async () => {
-    const response = await request(app)
+    const response = await agent
       .post('/wishes')
       .send({
         child: {
@@ -151,7 +164,7 @@ describe('a wish', () => {
    * only in the maintenance/admin workflow
    */
   //it('should return 422 and error message for nameValidation \'Sponsor\'s name required\'', async () => {
-  //  const response = await request(app)
+  //  const response = await agent
   //  .post('/wishes')
   //  .send({
   //    child: {
@@ -174,7 +187,7 @@ describe('a wish', () => {
   //})
 
   it('should return 422 and error message for child\'s nameValidation \'Name must contain only letters of the alphabet\'', async () => {
-    const response = await request(app)
+    const response = await agent
       .post('/wishes')
       .send({
         child: {

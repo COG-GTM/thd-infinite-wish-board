@@ -1,13 +1,33 @@
 const request = require('supertest')
 const util = require('../../util/util')
 
-process.env.mongoUrl = process.env.mongoUrl || 'mongodb://localhost:27017/test'
+process.env.mongoUrl =
+  process.env.mongoUrl || 'mongodb://localhost:27017/test-wish-routes'
 
 const app = require('../../app')
+const Account = require('../../db/Account')
 const Wish = require('../../db/Wish')
 const wishRouter = require('../../routes/wish')
 
+const login = async (agent, username) => {
+  await Account.deleteOne({ username })
+  await agent
+    .post('/auth/register')
+    .type('form')
+    .send({ username, password: 'wish-test-password1' })
+  await agent
+    .post('/auth/login')
+    .type('form')
+    .send({ username, password: 'wish-test-password1' })
+  const account = await Account.findOne({ username })
+  return account._id
+}
+
 describe('Wish route', () => {
+  const agent = request.agent(app)
+  const otherAgent = request.agent(app)
+  let ownerId
+  let otherId
   const firstWishType = wishRouter.GO
   const firstWish = {
     child: {
@@ -99,18 +119,87 @@ describe('Wish route', () => {
     updatedAt: '2018-07-12T18:08:56.374Z'
   }
 
+  beforeAll(async () => {
+    ownerId = await login(agent, 'wish-owner')
+    otherId = await login(otherAgent, 'wish-other-user')
+  })
+
   beforeEach(async () => {
     await Wish.deleteMany({})
   })
 
+  describe('access control', () => {
+    it('rejects unauthenticated requests to every /wishes route', async () => {
+      const wish = await new Wish({ ...firstWish, owner: ownerId }).save()
+
+      const responses = await Promise.all([
+        request(app).get('/wishes'),
+        request(app).post('/wishes').send(firstWish),
+        request(app).get(`/wishes/${wish._id}`),
+        request(app).put(`/wishes/${wish._id}`).send(secondWish),
+        request(app).delete(`/wishes/${wish._id}`)
+      ])
+
+      responses.forEach(response => {
+        expect(response.status).toBe(401)
+        expect(response.body.child).toBeUndefined()
+      })
+      expect(await Wish.countDocuments({})).toBe(1)
+      const stored = await Wish.findById(wish._id)
+      expect(stored.child.name).toBe(firstWish.child.name)
+    })
+
+    it("does not let another user list, read, update or delete someone else's wish", async () => {
+      const wish = await new Wish({ ...firstWish, owner: ownerId }).save()
+
+      const listResponse = await otherAgent
+        .get('/wishes')
+        .query({ beginDate: '2000-01-01T00:00:00Z', endDate: '2100-01-01T00:00:00Z' })
+      expect(listResponse.status).toBe(200)
+      expect(listResponse.body).toEqual([])
+
+      const getResponse = await otherAgent.get(`/wishes/${wish._id}`)
+      expect(getResponse.status).toBe(404)
+      expect(getResponse.body.child).toBeUndefined()
+
+      const putResponse = await otherAgent
+        .put(`/wishes/${wish._id}`)
+        .send(secondWish)
+      expect(putResponse.status).toBe(404)
+
+      const delResponse = await otherAgent.delete(`/wishes/${wish._id}`)
+      expect(delResponse.status).toBe(404)
+
+      const stored = await Wish.findById(wish._id)
+      expect(stored.child.name).toBe(firstWish.child.name)
+    })
+
+    it('ignores client-supplied owner and _id on create and update', async () => {
+      const postResponse = await agent
+        .post('/wishes')
+        .send({ ...firstWish, owner: otherId })
+      expect(postResponse.status).toBe(201)
+      expect(postResponse.body.owner).toBe(ownerId.toString())
+
+      const id = postResponse.body._id
+      const putResponse = await agent
+        .put(`/wishes/${id}`)
+        .send({ details: 'updated', owner: otherId, _id: otherId })
+      expect(putResponse.status).toBe(200)
+      expect(putResponse.body._id).toBe(id)
+      expect(putResponse.body.owner).toBe(ownerId.toString())
+      expect(putResponse.body.details).toBe('updated')
+    })
+  })
+
   test('It should respond with an array of wishes in the order inserted, as default', async () => {
-    await new Wish(firstWish).save() // 2019-06-14, go
-    await new Wish(secondWish).save() // 2018-07-10, have
-    await new Wish(thirdWish).save() // 2019-05-14, meet
-    await new Wish(fourthWish).save() // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2018-01-14T18:08:55.374Z',
@@ -128,7 +217,7 @@ describe('Wish route', () => {
   })
 
   it('should be able to post a wish', async () => {
-    const response = await request(app)
+    const response = await agent
       .post('/wishes')
       .send(firstWish)
 
@@ -141,7 +230,7 @@ describe('Wish route', () => {
   })
 
   it('should be able to get a single wish by ID', async () => {
-    const postResponse = await request(app)
+    const postResponse = await agent
       .post('/wishes')
       .send(firstWish)
 
@@ -149,7 +238,7 @@ describe('Wish route', () => {
 
     const id = postResponse.body._id
 
-    const getResponse = await request(app)
+    const getResponse = await agent
       .get(`/wishes/${id}`)
       .send(firstWish)
 
@@ -158,10 +247,10 @@ describe('Wish route', () => {
   })
 
   it('should be able to update (put) a wish', async () => {
-    const newWish = new Wish(firstWish)
+    const newWish = new Wish({ ...firstWish, owner: ownerId })
     await newWish.save()
 
-    const putResponse = await request(app)
+    const putResponse = await agent
       .put(`/wishes/${newWish._id}`)
       .send(secondWish)
 
@@ -173,15 +262,13 @@ describe('Wish route', () => {
     await util.retry(action, 5, 500)
   })
 
-  // this may not be desired behavior; fix later(?)
-  it('should return 200 if the existing wish is not found while update (put) a wish', async () => {
-    const putResponse = await request(app)
+  it('should return 404 if the existing wish is not found while update (put) a wish', async () => {
+    const putResponse = await agent
       .put(`/wishes/blahblahblah`)
       .send(secondWish)
 
     const action = async () => {
-      expect(putResponse.status).toBe(200)
-      expect(putResponse.body).toStrictEqual({})
+      expect(putResponse.status).toBe(404)
     }
 
     await util.retry(action, 5, 500)
@@ -189,13 +276,13 @@ describe('Wish route', () => {
 
   describe('DEL /wishes/:id', () => {
     it('should be able to delete a wish', async () => {
-      const newWish = new Wish(firstWish)
+      const newWish = new Wish({ ...firstWish, owner: ownerId })
       await newWish.save()
 
       const id = newWish._id
 
       const action = async () => {
-        const delResponse = await request(app).delete(`/wishes/${id}`)
+        const delResponse = await agent.delete(`/wishes/${id}`)
         Wish.count({}, (err, count) => {
           expect(count).toBe(0)
         })
@@ -206,16 +293,16 @@ describe('Wish route', () => {
     })
 
     it('should return 404 if record not found', async () => {
-      const delResponse = await request(app).delete('/wishes/123')
+      const delResponse = await agent.delete('/wishes/123')
       expect(delResponse.status).toBe(404)
     })
   })
 
   it('should be able to select between time range (internal only)', async () => {
-    await new Wish(firstWish).save()
-    await new Wish(secondWish).save()
-    await new Wish(thirdWish).save()
-    await new Wish(fourthWish).save()
+    await new Wish({ ...firstWish, owner: ownerId }).save()
+    await new Wish({ ...secondWish, owner: ownerId }).save()
+    await new Wish({ ...thirdWish, owner: ownerId }).save()
+    await new Wish({ ...fourthWish, owner: ownerId }).save()
 
     const action = async () => {
       // we just want this one: '2019-06-14T18:08:56.374Z'
@@ -233,10 +320,10 @@ describe('Wish route', () => {
   })
 
   it('should be able to select between time range and wish type (internal only)', async () => {
-    await new Wish(firstWish).save() // 2019-06-14, go
-    await new Wish(secondWish).save() // 2018-07-10, have
-    await new Wish(thirdWish).save() // 2019-05-14, meet
-    await new Wish(fourthWish).save() // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     // we just want this one: '2019-06-14T18:08:56.374Z'
     const foundWish = await Wish.find({
@@ -251,21 +338,13 @@ describe('Wish route', () => {
   })
 
   it('should be able to select between time range', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish)
-    await request(app)
-      .post('/wishes')
-      .send(secondWish)
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish)
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish)
+    await new Wish({ ...firstWish, owner: ownerId }).save()
+    await new Wish({ ...secondWish, owner: ownerId }).save()
+    await new Wish({ ...thirdWish, owner: ownerId }).save()
+    await new Wish({ ...fourthWish, owner: ownerId }).save()
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2019-06-14T18:08:55.374Z',
@@ -279,18 +358,10 @@ describe('Wish route', () => {
   })
 
   it('should be able to select between time range and wish type "have" (internal only)', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
       const foundWish = await Wish.find({
@@ -336,25 +407,17 @@ describe('Wish route', () => {
   })
 
   it('should return wishes from the current year because today is not in Jan', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // updatedAt: '2019-06-14T18:08:56.374Z',
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // "updatedAt": "2018-07-10T18:08:56.374Z"
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // updatedAt: '2019-05-14T18:08:56.374Z'
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // updatedAt: '2018-08-14T18:08:56.374Z'
+    await new Wish({ ...firstWish, owner: ownerId }).save() // updatedAt: '2019-06-14T18:08:56.374Z',
+    await new Wish({ ...secondWish, owner: ownerId }).save() // "updatedAt": "2018-07-10T18:08:56.374Z"
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // updatedAt: '2019-05-14T18:08:56.374Z'
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // updatedAt: '2018-08-14T18:08:56.374Z'
 
     jest
       .spyOn(wishRouter, 'today')
       .mockImplementation(() => new Date('2018-03-03T12:34:56Z'))
 
     const action = async () => {
-      const getResponse = await request(app).get('/wishes')
+      const getResponse = await agent.get('/wishes')
 
       expect(getResponse.body.length).toBe(2)
     }
@@ -363,21 +426,13 @@ describe('Wish route', () => {
   })
 
   it('should be able to select wish type "have"', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2018-01-14T18:08:55.374Z',
@@ -392,21 +447,13 @@ describe('Wish route', () => {
   })
 
   it('should be able to select wish type "go", which does not exist', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2018-01-14T18:08:55.374Z',
@@ -421,23 +468,15 @@ describe('Wish route', () => {
   })
 
   it('should be able to select wish types "have" and "meet"', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     //jest.spyOn(wishRouter, 'today').mockImplementation(() => new Date('2018-03-03T12:34:56Z'))
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2018-01-14T18:08:55.374Z',
@@ -452,25 +491,17 @@ describe('Wish route', () => {
   })
 
   it('should be able to select wish types "be" using default date range', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     jest
       .spyOn(wishRouter, 'today')
       .mockImplementation(() => new Date('2018-03-03T12:34:56Z'))
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           types: wishRouter.BE
@@ -483,24 +514,14 @@ describe('Wish route', () => {
   })
 
   it('should be able to group wishes by update time, ascending', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
-    await request(app)
-      .post('/wishes')
-      .send(fifthWish) // 2018-07-12, meet
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
+    await new Wish({ ...fifthWish, owner: ownerId }).save() // 2018-07-12, meet
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2018-01-14T18:08:55.374Z',
@@ -543,24 +564,14 @@ describe('Wish route', () => {
   })
 
   it('should be able to group wishes by update time, descending', async () => {
-    await request(app)
-      .post('/wishes')
-      .send(firstWish) // 2019-06-14, go
-    await request(app)
-      .post('/wishes')
-      .send(secondWish) // 2018-07-10, have
-    await request(app)
-      .post('/wishes')
-      .send(thirdWish) // 2019-05-14, meet
-    await request(app)
-      .post('/wishes')
-      .send(fourthWish) // 2018-08-14, be
-    await request(app)
-      .post('/wishes')
-      .send(fifthWish) // 2018-07-12, meet
+    await new Wish({ ...firstWish, owner: ownerId }).save() // 2019-06-14, go
+    await new Wish({ ...secondWish, owner: ownerId }).save() // 2018-07-10, have
+    await new Wish({ ...thirdWish, owner: ownerId }).save() // 2019-05-14, meet
+    await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
+    await new Wish({ ...fifthWish, owner: ownerId }).save() // 2018-07-12, meet
 
     const action = async () => {
-      const getResponse = await request(app)
+      const getResponse = await agent
         .get('/wishes')
         .query({
           beginDate: '2018-01-14T18:08:55.374Z',

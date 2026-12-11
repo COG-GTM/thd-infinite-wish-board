@@ -26,7 +26,8 @@ const wishSchema = new Schema(
         },
       logo: String,
       links: [String]
-    }
+    },
+    owner: { type: Schema.Types.ObjectId, ref: 'Account', index: true }
   },
   {
     timestamps: true
