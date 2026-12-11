@@ -70,6 +70,52 @@ describe('auth', () => {
   })
 })
 
+describe('registration', () => {
+  it('signs the new user in so they can submit a wish', async () => {
+    const agent = request.agent(app)
+    const registerResponse = await agent
+      .post('/auth/register')
+      .type('form')
+      .send({ username: 'new-signup', password: 'secret-password1' })
+    expect(registerResponse.statusCode).toEqual(200)
+
+    const wishResponse = await agent.post('/wishes').send({
+      child: { name: 'Sam', age: 9 },
+      type: 'go',
+      details: 'first wish after signup'
+    })
+    expect(wishResponse.statusCode).toEqual(201)
+  })
+})
+
+describe('cors', () => {
+  it.each([
+    'http://localhost:3001',
+    'https://wishhack.xyz',
+    'https://app.wishhack.xyz'
+  ])('allows credentialed requests from %s', async origin => {
+    const response = await request(app)
+      .get('/')
+      .set('Origin', origin)
+
+    expect(response.headers['access-control-allow-origin']).toBe(origin)
+    expect(response.headers['access-control-allow-credentials']).toBe('true')
+  })
+
+  it.each([
+    'https://evil.example',
+    'https://wishhack.xyz.evil.example',
+    'https://notwishhack.xyz',
+    'http://localhost.evil.example'
+  ])('does not allow credentialed requests from %s', async origin => {
+    const response = await request(app)
+      .get('/wishes')
+      .set('Origin', origin)
+
+    expect(response.headers['access-control-allow-origin']).toBeUndefined()
+  })
+})
+
 describe('a wish', () => {
   const agent = request.agent(app)
 
@@ -109,58 +155,58 @@ describe('a wish', () => {
     expect(wishList[0].type).toBe(wishType)
   })
 
-  it('should accept diacritics in child\'s name', async () => {
-    const response = await agent
-      .post('/wishes')
-      .send({
-        child: {
-          name: 'Sørina José Françios Zoë Mary-Jo Jokūbas Siân Kšthe Fañch',
-          hometown: 'marietta',
-          illness: 'crecent',
-          age: '12'
-        },
-        type: 'go',
-        details: 'i want to be a real star',
-        sponsor: {
-          name: 'krabs',
-          logo: 'K',
-          links: []
-        }
-      })
+  it("should accept diacritics in child's name", async () => {
+    const response = await agent.post('/wishes').send({
+      child: {
+        name: 'Sørina José Françios Zoë Mary-Jo Jokūbas Siân Kšthe Fañch',
+        hometown: 'marietta',
+        illness: 'crecent',
+        age: '12'
+      },
+      type: 'go',
+      details: 'i want to be a real star',
+      sponsor: {
+        name: 'krabs',
+        logo: 'K',
+        links: []
+      }
+    })
 
     const wishList = await Wish.find({})
 
     expect(response.status).toBe(201)
-    expect(wishList[0].child.name).toBe('Sørina José Françios Zoë Mary-Jo Jokūbas Siân Kšthe Fañch')
+    expect(wishList[0].child.name).toBe(
+      'Sørina José Françios Zoë Mary-Jo Jokūbas Siân Kšthe Fañch'
+    )
   })
 
-  it('should return 422 and error message for nameValidation \'Child\'s name required\'', async () => {
-    const response = await agent
-      .post('/wishes')
-      .send({
-        child: {
-          name: '',
-          hometown: 'marietta',
-          illness: 'crecent',
-          age: '12'
-        },
-        type: 'go',
-        details: 'i want to be a real star',
-        sponsor: {
-          name: 'krabs',
-          logo: 'K',
-          links: []
-        }
-      })
+  it("should return 422 and error message for nameValidation 'Child's name required'", async () => {
+    const response = await agent.post('/wishes').send({
+      child: {
+        name: '',
+        hometown: 'marietta',
+        illness: 'crecent',
+        age: '12'
+      },
+      type: 'go',
+      details: 'i want to be a real star',
+      sponsor: {
+        name: 'krabs',
+        logo: 'K',
+        links: []
+      }
+    })
 
     expect(response.status).toBe(422)
-    expect(response.body.errors['child.name'].message).toBe('Child\'s name required')
+    expect(response.body.errors['child.name'].message).toBe(
+      "Child's name required"
+    )
   })
 
   /*
    * Commented out on 10/18/2019 by Winston R. Milling
-   * To be reinstated when sponsor name becomes required. 
-   * As of this comment there is no input for sponsor name in the submission workflow, 
+   * To be reinstated when sponsor name becomes required.
+   * As of this comment there is no input for sponsor name in the submission workflow,
    * only in the maintenance/admin workflow
    */
   //it('should return 422 and error message for nameValidation \'Sponsor\'s name required\'', async () => {
@@ -186,26 +232,26 @@ describe('a wish', () => {
   //  expect(response.body.errors['sponsor.name'].message).toBe('Sponsor\'s name required')
   //})
 
-  it('should return 422 and error message for child\'s nameValidation \'Name must contain only letters of the alphabet\'', async () => {
-    const response = await agent
-      .post('/wishes')
-      .send({
-        child: {
-          name: 'patrick5',
-          hometown: 'marietta',
-          illness: 'crecent',
-          age: '12'
-        },
-        type: 'go',
-        details: 'i want to be a real star',
-        sponsor: {
-          name: 'krabs5',
-          logo: 'K',
-          links: []
-        }
-      })
+  it("should return 422 and error message for child's nameValidation 'Name must contain only letters of the alphabet'", async () => {
+    const response = await agent.post('/wishes').send({
+      child: {
+        name: 'patrick5',
+        hometown: 'marietta',
+        illness: 'crecent',
+        age: '12'
+      },
+      type: 'go',
+      details: 'i want to be a real star',
+      sponsor: {
+        name: 'krabs5',
+        logo: 'K',
+        links: []
+      }
+    })
 
     expect(response.status).toBe(422)
-    expect(response.body.errors['child.name'].message).toBe('Name must contain only letters of the alphabet')
+    expect(response.body.errors['child.name'].message).toBe(
+      'Name must contain only letters of the alphabet'
+    )
   })
 })
