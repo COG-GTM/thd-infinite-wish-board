@@ -73,7 +73,7 @@ describe('Wish route', () => {
       age: '12'
     },
     type: thirdWishType,
-    details: 'I\'ll be there faster than a jackrabbit on a hot day in August!',
+    details: "I'll be there faster than a jackrabbit on a hot day in August!",
     sponsor: {
       name: 'krabs',
       logo: 'K',
@@ -87,7 +87,7 @@ describe('Wish route', () => {
     child: {
       name: 'squidward',
       hometown: 'marietta',
-      illness: 'can\'t stop knitting',
+      illness: "can't stop knitting",
       age: '12'
     },
     type: fourthWishType,
@@ -134,9 +134,13 @@ describe('Wish route', () => {
 
       const responses = await Promise.all([
         request(app).get('/wishes'),
-        request(app).post('/wishes').send(firstWish),
+        request(app)
+          .post('/wishes')
+          .send(firstWish),
         request(app).get(`/wishes/${wish._id}`),
-        request(app).put(`/wishes/${wish._id}`).send(secondWish),
+        request(app)
+          .put(`/wishes/${wish._id}`)
+          .send(secondWish),
         request(app).delete(`/wishes/${wish._id}`)
       ])
 
@@ -154,7 +158,10 @@ describe('Wish route', () => {
 
       const listResponse = await otherAgent
         .get('/wishes')
-        .query({ beginDate: '2000-01-01T00:00:00Z', endDate: '2100-01-01T00:00:00Z' })
+        .query({
+          beginDate: '2000-01-01T00:00:00Z',
+          endDate: '2100-01-01T00:00:00Z'
+        })
       expect(listResponse.status).toBe(200)
       expect(listResponse.body).toEqual([])
 
@@ -174,12 +181,15 @@ describe('Wish route', () => {
       expect(stored.child.name).toBe(firstWish.child.name)
     })
 
-    it('ignores client-supplied owner and _id on create and update', async () => {
+    it('ignores client-supplied owner, _id and timestamps on create and update', async () => {
       const postResponse = await agent
         .post('/wishes')
-        .send({ ...firstWish, owner: otherId })
+        .send({ ...firstWish, owner: otherId, _id: otherId })
       expect(postResponse.status).toBe(201)
       expect(postResponse.body.owner).toBe(ownerId.toString())
+      expect(postResponse.body._id).not.toBe(otherId.toString())
+      expect(postResponse.body.createdAt).not.toBe(firstWish.createdAt)
+      expect(postResponse.body.updatedAt).not.toBe(firstWish.updatedAt)
 
       const id = postResponse.body._id
       const putResponse = await agent
@@ -199,12 +209,10 @@ describe('Wish route', () => {
     await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2018-01-14T18:08:55.374Z',
-          endDate: '2019-11-14T18:08:57.374Z'
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2018-01-14T18:08:55.374Z',
+        endDate: '2019-11-14T18:08:57.374Z'
+      })
 
       expect(getResponse.body.length).toBe(4)
       expect(getResponse.body[0].type).toBe(wishRouter.GO)
@@ -217,9 +225,7 @@ describe('Wish route', () => {
   })
 
   it('should be able to post a wish', async () => {
-    const response = await agent
-      .post('/wishes')
-      .send(firstWish)
+    const response = await agent.post('/wishes').send(firstWish)
 
     const action = async () => {
       expect(response.statusCode).toBe(201)
@@ -230,17 +236,13 @@ describe('Wish route', () => {
   })
 
   it('should be able to get a single wish by ID', async () => {
-    const postResponse = await agent
-      .post('/wishes')
-      .send(firstWish)
+    const postResponse = await agent.post('/wishes').send(firstWish)
 
     expect(postResponse.statusCode).toBe(201)
 
     const id = postResponse.body._id
 
-    const getResponse = await agent
-      .get(`/wishes/${id}`)
-      .send(firstWish)
+    const getResponse = await agent.get(`/wishes/${id}`).send(firstWish)
 
     expect(getResponse.body.type).toBe(firstWishType)
     expect(getResponse.body._id).toBeTruthy()
@@ -263,9 +265,7 @@ describe('Wish route', () => {
   })
 
   it('should return 404 if the existing wish is not found while update (put) a wish', async () => {
-    const putResponse = await agent
-      .put(`/wishes/blahblahblah`)
-      .send(secondWish)
+    const putResponse = await agent.put(`/wishes/blahblahblah`).send(secondWish)
 
     const action = async () => {
       expect(putResponse.status).toBe(404)
@@ -344,12 +344,10 @@ describe('Wish route', () => {
     await new Wish({ ...fourthWish, owner: ownerId }).save()
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2019-06-14T18:08:55.374Z',
-          endDate: '2019-06-14T18:08:57.374Z'
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2019-06-14T18:08:55.374Z',
+        endDate: '2019-06-14T18:08:57.374Z'
+      })
 
       expect(getResponse.body.length).toBe(1)
     }
@@ -432,13 +430,11 @@ describe('Wish route', () => {
     await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2018-01-14T18:08:55.374Z',
-          endDate: '2018-11-14T18:08:57.374Z',
-          types: wishRouter.HAVE
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2018-01-14T18:08:55.374Z',
+        endDate: '2018-11-14T18:08:57.374Z',
+        types: wishRouter.HAVE
+      })
 
       expect(getResponse.body.length).toBe(1)
     }
@@ -453,13 +449,11 @@ describe('Wish route', () => {
     await new Wish({ ...fourthWish, owner: ownerId }).save() // 2018-08-14, be
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2018-01-14T18:08:55.374Z',
-          endDate: '2018-11-14T18:08:57.374Z',
-          types: wishRouter.GO
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2018-01-14T18:08:55.374Z',
+        endDate: '2018-11-14T18:08:57.374Z',
+        types: wishRouter.GO
+      })
 
       expect(getResponse.body.length).toBe(0)
     }
@@ -476,13 +470,11 @@ describe('Wish route', () => {
     //jest.spyOn(wishRouter, 'today').mockImplementation(() => new Date('2018-03-03T12:34:56Z'))
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2018-01-14T18:08:55.374Z',
-          endDate: '2019-11-14T18:08:57.374Z',
-          types: `${wishRouter.HAVE},${wishRouter.MEET}`
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2018-01-14T18:08:55.374Z',
+        endDate: '2019-11-14T18:08:57.374Z',
+        types: `${wishRouter.HAVE},${wishRouter.MEET}`
+      })
 
       expect(getResponse.body.length).toBe(2)
     }
@@ -501,11 +493,9 @@ describe('Wish route', () => {
       .mockImplementation(() => new Date('2018-03-03T12:34:56Z'))
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          types: wishRouter.BE
-        })
+      const getResponse = await agent.get('/wishes').query({
+        types: wishRouter.BE
+      })
 
       expect(getResponse.body.length).toBe(1)
     }
@@ -521,13 +511,11 @@ describe('Wish route', () => {
     await new Wish({ ...fifthWish, owner: ownerId }).save() // 2018-07-12, meet
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2018-01-14T18:08:55.374Z',
-          endDate: '2019-11-14T18:08:57.374Z',
-          sort: 'asc'
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2018-01-14T18:08:55.374Z',
+        endDate: '2019-11-14T18:08:57.374Z',
+        sort: 'asc'
+      })
 
       expect(getResponse.body.length).toBe(4)
 
@@ -571,13 +559,11 @@ describe('Wish route', () => {
     await new Wish({ ...fifthWish, owner: ownerId }).save() // 2018-07-12, meet
 
     const action = async () => {
-      const getResponse = await agent
-        .get('/wishes')
-        .query({
-          beginDate: '2018-01-14T18:08:55.374Z',
-          endDate: '2019-11-14T18:08:57.374Z',
-          sort: 'desc'
-        })
+      const getResponse = await agent.get('/wishes').query({
+        beginDate: '2018-01-14T18:08:55.374Z',
+        endDate: '2019-11-14T18:08:57.374Z',
+        sort: 'desc'
+      })
 
       expect(getResponse.body.length).toBe(4)
 
