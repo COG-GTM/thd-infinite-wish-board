@@ -6,6 +6,23 @@ wishRouter.GO = 'go'
 wishRouter.HAVE = 'have'
 wishRouter.BE = 'be'
 
+wishRouter.WRITABLE_FIELDS = ['child', 'type', 'details', 'sponsor']
+
+const pickWritableFields = body => {
+  const fields = {}
+  wishRouter.WRITABLE_FIELDS.forEach(field => {
+    if (body && body[field] !== undefined) fields[field] = body[field]
+  })
+  return fields
+}
+
+wishRouter.use((req, res, next) => {
+  if (!req.isAuthenticated()) {
+    return res.status(401).send({ message: 'Unauthorized' })
+  }
+  next()
+})
+
 wishRouter.today = () => {
   return new Date()
 }
@@ -30,7 +47,7 @@ wishRouter
     const types = req.query.types
     const sort = req.query.sort
 
-    query = []
+    const query = [{ owner: req.user._id }]
     if (beginDate) {
       query.push({ updatedAt: { $gt: beginDate } })
     }
@@ -38,7 +55,7 @@ wishRouter
       query.push({ updatedAt: { $lte: endDate } })
     }
 
-    if (query.length <= 0) {
+    if (!beginDate && !endDate) {
       const dateRange = wishRouter.getDefaultDateRange(wishRouter.today())
       query.push({ updatedAt: { $gt: dateRange[0] } })
       query.push({ updatedAt: { $lte: dateRange[1] } })
@@ -109,41 +126,51 @@ wishRouter
     }
   })
   .post((req, res) => {
-    let wish = new Wish(req.body)
-    wish.save(function (err, wish) {
-    if (err) return res.status(422).send(err);
-    return res.status(201).send(wish)
-    });
+    const wish = new Wish({
+      ...pickWritableFields(req.body),
+      owner: req.user._id
+    })
+    wish.save(function(err, wish) {
+      if (err) return res.status(422).send(err)
+      return res.status(201).send(wish)
+    })
   })
 
 wishRouter
   .route('/:id')
   .get((req, res) => {
-    Wish.findById(req.params.id, (err, wish) => {
+    Wish.findOne({ _id: req.params.id, owner: req.user._id }, (err, wish) => {
+      if (err || !wish)
+        return res.status(404).send({ message: 'Wish not found' })
       return res.send(wish)
     })
   })
   .put((req, res) => {
-    Wish.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true },
+    Wish.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      { $set: pickWritableFields(req.body) },
+      { new: true, runValidators: true },
       (err, wish) => {
-        if (err) return res.status(500).send(err)
+        if (err && err.name !== 'CastError') return res.status(422).send(err)
+        if (err || !wish)
+          return res.status(404).send({ message: 'Wish not found' })
         return res.status(200).send(wish)
       }
     )
   })
   .delete((req, res) => {
-    Wish.findByIdAndRemove(req.params.id, (err, wish) => {
-      if (err) return res.status(404).send(err)
-      console.log('err: ', err);
-      const response = {
-        message: 'Wish successfully deleted',
-        id: wish._id
+    Wish.findOneAndRemove(
+      { _id: req.params.id, owner: req.user._id },
+      (err, wish) => {
+        if (err || !wish)
+          return res.status(404).send({ message: 'Wish not found' })
+        const response = {
+          message: 'Wish successfully deleted',
+          id: wish._id
+        }
+        return res.status(200).send(response)
       }
-      return res.status(200).send(response)
-    })
+    )
   })
 
 module.exports = wishRouter

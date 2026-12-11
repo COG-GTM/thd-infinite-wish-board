@@ -17,15 +17,28 @@ const app = express()
 
 app.use(compression())
 
+const allowedHosts = ['wishhack.xyz', 'localhost', process.env.corsDomain]
+  .filter(Boolean)
+  .map(host => host.replace(/^https?:\/\//, '').replace(/[:/].*$/, ''))
+
 app.use(
   cors({
     origin: (reqOrigin, callback) => {
-      const whitelist = ['wishhack.xyz', 'localhost']
-      if (whitelist.filter(w => reqOrigin && reqOrigin.includes(w))) {
-        callback(null, true)
-      } else {
-        callback(new Error('Now Allowed by CORS'))
+      if (!reqOrigin) {
+        return callback(null, true)
       }
+      let hostname
+      try {
+        hostname = new URL(reqOrigin).hostname
+      } catch (e) {
+        return callback(null, false)
+      }
+      callback(
+        null,
+        allowedHosts.some(
+          host => hostname === host || hostname.endsWith(`.${host}`)
+        )
+      )
     },
     credentials: true
   })

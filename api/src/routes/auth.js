@@ -9,12 +9,18 @@ router.post('/register', function(req, res, next) {
   Account.register(
     new Account({ username, firstName, lastName }),
     req.body.password,
-    function(err) {
+    function(err, account) {
       if (err) {
         return next(err)
       }
 
-      res.sendStatus(200)
+      req.login(account, function(err) {
+        if (err) {
+          return next(err)
+        }
+
+        res.sendStatus(200)
+      })
     }
   )
 })
